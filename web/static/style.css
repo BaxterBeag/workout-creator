@@ -11,25 +11,9 @@ header {
   background: #1a1a2e;
   padding: 1rem 2rem;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  position: relative;
-}
-.creator {
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.zero-craic {
-  color: #a0a0c0;
-  font-size: 0.8rem;
-  font-style: italic;
-  letter-spacing: 0.04em;
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  gap: 0.2rem;
 }
 .logo {
   color: #fff;
@@ -37,6 +21,12 @@ header {
   font-weight: 600;
   font-size: 1.1rem;
   letter-spacing: 0.01em;
+}
+.zero-craic {
+  color: #a0a0c0;
+  font-size: 0.75rem;
+  font-style: italic;
+  letter-spacing: 0.04em;
 }
 
 main {
