@@ -13,6 +13,7 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  position: relative;
 }
 .creator {
   color: #fff;
@@ -20,6 +21,15 @@ header {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+.zero-craic {
+  color: #a0a0c0;
+  font-size: 0.8rem;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
 }
 .logo {
   color: #fff;
