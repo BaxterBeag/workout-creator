@@ -49,10 +49,10 @@ MAX_REPS = 20
 MIN_PACE_TOTAL_SECS = 120  # 2:00/km — faster than any human
 MAX_PACE_TOTAL_SECS = 1800 # 30:00/km — slower than walking, likely a typo
 
-# Allowlist: digits, letters (for "mins", "easy", "warm", "up", "cool",
-# "down", "jog", "after", "each"), and the format punctuation.
+# Allowlist: digits, letters, format punctuation, and hyphen (for warm-up / cool-down).
+# Uses [ \t] (not \s) so newlines and other control chars are rejected.
 # Everything else is rejected before regex matching.
-_ALLOWLIST_RE = re.compile(r'^[\d\s@:.,x()/a-zA-Z]+$')
+_ALLOWLIST_RE = re.compile(r'^[\d \t@:.,x()/a-zA-Z\-]+$')
 
 # ---------------------------------------------------------------------------
 # Block-level patterns (all linear, no nested quantifiers)
@@ -75,13 +75,61 @@ _INTERVAL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Warmup / cooldown:  15mins easy warm up
-_WARMUP_RE = re.compile(r'^(\d{1,3})\s*mins?\s+easy\s+warm', re.IGNORECASE)
-_COOLDOWN_RE = re.compile(r'^(\d{1,3})\s*mins?\s+easy\s+cool', re.IGNORECASE)
+# Warmup / cooldown: flexible — "easy" optional, hyphen variants, minute variants
+_WARMUP_RE = re.compile(r'^(\d{1,3})\s*mins?\s+(?:easy\s+)?warm', re.IGNORECASE)
+_COOLDOWN_RE = re.compile(r'^(\d{1,3})\s*mins?\s+(?:easy\s+)?cool', re.IGNORECASE)
 
 
 class ParseError(ValueError):
     pass
+
+
+# ---------------------------------------------------------------------------
+# Normaliser — converts common phrasing variants to the canonical format
+# before regex matching.  Keeps the patterns simple.
+# ---------------------------------------------------------------------------
+def _normalize(s: str) -> str:
+    """
+    Fold common user-input variations into the canonical gold-standard form.
+
+    Canonical: 15mins easy warm up // 5mins@4:45(2mins), 4x1min@4:25(1min jog after each) // 15mins easy cool down
+    """
+    # 1. Collapse runs of whitespace (including newlines — they're stripped by
+    #    the allowlist check anyway, but belt-and-suspenders here)
+    s = re.sub(r'\s+', ' ', s).strip()
+
+    # 2. Normalise section separator: allow extra spaces, missing spaces
+    s = re.sub(r'\s*//\s*', ' // ', s)
+
+    # 3. minute variants → "min"  (order matters: longest tokens first)
+    #    "minutes" → "min", "minute" → "min", "mins" → "min"
+    #    Can't use \b between digit and letter (both are \w), so use lookahead
+    #    to avoid matching "minimal" etc.
+    s = re.sub(r'minutes(?!\w)', 'min', s, flags=re.IGNORECASE)
+    s = re.sub(r'minute(?!\w)', 'min', s, flags=re.IGNORECASE)
+    s = re.sub(r'mins(?!\w)', 'min', s, flags=re.IGNORECASE)
+
+    # 4. "warm-up" / "warmup" → "warm up"
+    s = re.sub(r'\bwarm[\s\-]*up\b', 'warm up', s, flags=re.IGNORECASE)
+
+    # 5. "cool-down" / "cooldown" → "cool down"
+    s = re.sub(r'\bcool[\s\-]*down\b', 'cool down', s, flags=re.IGNORECASE)
+
+    # 6. "5min at 4:45" → "5min@4:45"  (word "at" between duration and pace)
+    #    Match: word-char run, whitespace, "at", whitespace, digit
+    s = re.sub(r'(\w)\s+at\s+(\d)', r'\1@\2', s, flags=re.IGNORECASE)
+
+    # 7. Spaces around "@": "5min @ 4:45" → "5min@4:45"
+    s = re.sub(r'\s*@\s*', '@', s)
+
+    # 8. Spaces in repeat notation: "4 x 1min" / "4 X 1min" → "4x1min"
+    s = re.sub(r'(\d)\s*[xX]\s*(\d)', r'\1x\2', s)
+
+    # 9. Spaces inside parentheses: "( 2min )" → "(2min)"
+    s = re.sub(r'\(\s*', '(', s)
+    s = re.sub(r'\s*\)', ')', s)
+
+    return s
 
 
 # ---------------------------------------------------------------------------
@@ -185,15 +233,18 @@ def parse_workout_prompt(raw: str, workout_name: str = "My Workout") -> Interval
     if not stripped:
         raise ParseError("Workout prompt cannot be empty.")
 
-    # 2. Character allowlist — reject anything outside the expected set
-    if not _ALLOWLIST_RE.match(stripped):
+    # 2. Character allowlist — reject anything outside the expected set.
+    #    Run on `raw` (before strip) so embedded newlines / control chars are caught.
+    if not _ALLOWLIST_RE.match(raw.strip()) or re.search(r'[\r\n\x00-\x08\x0b-\x1f\x7f]', raw):
         raise ParseError(
             "Input contains unexpected characters. "
-            "Only letters, digits, spaces, and the following are allowed: @ : . , x ( ) /"
+            "Only letters, digits, spaces, and the following are allowed: @ : . , x ( ) / -"
         )
+    # 3. Normalise phrasing variants before regex matching
+    normalised = _normalize(stripped)
 
-    # 3. Structure: expect exactly <warmup> // <main> // <cooldown>
-    parts = [p.strip() for p in stripped.split('//')]
+    # 4. Structure: expect exactly <warmup> // <main> // <cooldown>
+    parts = [p.strip() for p in normalised.split('//')]
     if len(parts) != 3:
         raise ParseError(
             "Expected format: '<warmup> // <intervals> // <cooldown>'. "
@@ -202,23 +253,23 @@ def parse_workout_prompt(raw: str, workout_name: str = "My Workout") -> Interval
 
     warmup_raw, main_raw, cooldown_raw = parts
 
-    # 4. Parse warmup
+    # 5. Parse warmup
     wm = _WARMUP_RE.match(warmup_raw)
     if not wm:
         raise ParseError(
-            f"Could not parse warmup: '{warmup_raw}'. Expected e.g. '15mins easy warm up'."
+            f"Could not parse warmup: '{warmup_raw}'. Expected e.g. '15min easy warm up'."
         )
     warmup_mins = _validate_duration(int(wm.group(1)), "Warmup")
 
-    # 5. Parse cooldown
+    # 6. Parse cooldown
     cm = _COOLDOWN_RE.match(cooldown_raw)
     if not cm:
         raise ParseError(
-            f"Could not parse cooldown: '{cooldown_raw}'. Expected e.g. '15mins easy cool down'."
+            f"Could not parse cooldown: '{cooldown_raw}'. Expected e.g. '15min easy cool down'."
         )
     cooldown_mins = _validate_duration(int(cm.group(1)), "Cooldown")
 
-    # 6. Parse main blocks
+    # 7. Parse main blocks
     raw_blocks = [b.strip() for b in main_raw.split(',') if b.strip()]
     if not raw_blocks:
         raise ParseError("No interval blocks found between the '//' separators.")
