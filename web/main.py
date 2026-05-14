@@ -1,6 +1,7 @@
 """FastAPI web app for Garmin interval workout creation."""
 
 import json
+import logging
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, Response
@@ -16,6 +17,9 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from interval_workout import build_workout  # noqa: E402
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger(__name__)
 
 app = FastAPI(title="Garmin Workout Creator")
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
@@ -57,7 +61,9 @@ async def create(
         session.schedule = schedule_date or None
         result = await run_in_threadpool(login_and_upload, email, password, session)
         workout_json = json.dumps(build_workout(session).to_dict(), indent=2)
+        log.info("WORKOUT_CREATED name=%r scheduled=%r blocks=%d", result["name"], result["scheduled"], len(session.sets))
     except (ParseError, WorkoutError) as exc:
+        log.warning("WORKOUT_FAILED reason=%r", exc.message if hasattr(exc, "message") else str(exc))
         return templates.TemplateResponse(request, "index.html", {
             **ctx, "error": exc.message if hasattr(exc, "message") else str(exc),
         })
@@ -82,6 +88,7 @@ async def preview(
 
     try:
         session = parse_workout_prompt(prompt, workout_name=name.strip() or "My Workout")
+        log.info("PREVIEW_DOWNLOADED name=%r blocks=%d", session.name, len(session.sets))
     except ParseError as exc:
         return templates.TemplateResponse(request, "index.html", {**ctx, "error": str(exc)})
 
