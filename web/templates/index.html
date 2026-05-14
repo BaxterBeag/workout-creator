@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Create Workout – Garmin Workout Creator{% endblock %}
+
+{% block content %}
+<div class="card">
+  <h1>Create Interval Workout</h1>
+  <p class="subtitle">Describe your session and push it straight to Garmin Connect.</p>
+
+  {% if error %}
+  <div class="banner error">{{ error }}</div>
+  {% endif %}
+
+  <form method="POST" action="/create">
+
+    <!-- Credentials -->
+    <section>
+      <h2>Garmin Credentials</h2>
+      <p class="hint">Used once to upload your workout. Never stored.</p>
+      <div class="field">
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" required
+               value="{{ form.get('email', '') if form else '' }}" placeholder="you@example.com">
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" required placeholder="••••••••">
+      </div>
+    </section>
+
+    <!-- Workout details -->
+    <section>
+      <h2>Workout Details</h2>
+      <div class="row-2">
+        <div class="field">
+          <label for="name">Workout name <span class="optional">(optional)</span></label>
+          <input type="text" id="name" name="name"
+                 value="{{ name or '' }}" placeholder="e.g. Tuesday Intervals">
+        </div>
+        <div class="field">
+          <label for="schedule_date">Schedule date <span class="optional">(optional)</span></label>
+          <input type="date" id="schedule_date" name="schedule_date"
+                 value="{{ schedule_date or '' }}">
+        </div>
+      </div>
+    </section>
+
+    <!-- Prompt -->
+    <section>
+      <h2>Workout Prompt</h2>
+      <p class="hint">
+        Use <code>//</code> to separate warmup, intervals, and cooldown.
+        Separate blocks with commas.
+      </p>
+      <div class="format-examples">
+        <span class="format-tag">Xmins@PACE(Ymins)</span>
+        <span class="format-sep">·</span>
+        <span class="format-tag">NxXmin@PACE(Ymin jog after each)</span>
+        <span class="format-sep">·</span>
+        <span class="format-tag">Xmins@PACE</span>
+      </div>
+      <div class="field">
+        <textarea id="prompt" name="prompt" rows="4" required
+                  placeholder="15mins easy warm up // 5mins@4:45(2mins), 4x1min@4:25(1min jog after each) // 15mins easy cool down">{{ prompt or '' }}</textarea>
+      </div>
+    </section>
+
+    <div class="btn-row">
+      <button type="submit" class="btn-primary">Push to Garmin Connect →</button>
+      <button type="submit" formaction="/preview" formnovalidate class="btn-secondary">Download JSON</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

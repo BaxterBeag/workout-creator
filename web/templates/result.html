@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Workout Created – Garmin Workout Creator{% endblock %}
+
+{% block content %}
+<div class="card result-card">
+  <div class="success-icon">✓</div>
+  <h1>Workout Created!</h1>
+  <p class="subtitle">Your workout has been pushed to Garmin Connect.</p>
+
+  <div class="result-details">
+    <div class="result-row">
+      <span class="result-key">Workout</span>
+      <span class="result-val">{{ name }}</span>
+    </div>
+    <div class="result-row">
+      <span class="result-key">Workout ID</span>
+      <span class="result-val mono">{{ workout_id }}</span>
+    </div>
+    {% if scheduled %}
+    <div class="result-row">
+      <span class="result-key">Scheduled for</span>
+      <span class="result-val">{{ scheduled }}</span>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if workout_json %}
+  <div class="json-share">
+    <div class="json-header">
+      <span class="json-title">Workout JSON</span>
+      <span class="json-hint">Share this with friends so they can upload the same workout</span>
+    </div>
+    <pre class="json-block">{{ workout_json }}</pre>
+    <a href="data:application/json;charset=utf-8,{{ workout_json | urlencode }}"
+       download="{{ name }}.json"
+       class="btn-secondary download-link">Download JSON</a>
+  </div>
+  {% endif %}
+
+  <a href="/" class="btn-primary">Create another workout</a>
+</div>
+{% endblock %}
