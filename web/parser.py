@@ -129,6 +129,9 @@ def _normalize(s: str) -> str:
     s = re.sub(r'\(\s*', '(', s)
     s = re.sub(r'\s*\)', ')', s)
 
+    # 10. "(continuous)" / "(continuous pace)" → remove entirely (means no recovery)
+    s = re.sub(r'\(\s*continuous(?:\s+pace)?\s*\)', '', s, flags=re.IGNORECASE).strip()
+
     return s
 
 

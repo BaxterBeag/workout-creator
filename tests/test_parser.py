@@ -100,7 +100,24 @@ def test_separator_spacing(variant):
 # ---------------------------------------------------------------------------
 # Spaces inside parentheses
 # ---------------------------------------------------------------------------
-def test_spaces_in_parens():
+def test_continuous_pace():
+    """(continuous) means no recovery — treated as a plain interval."""
+    session = parse_workout_prompt(
+        "20mins easy warm up//25mins@4:45(continuous)//15mins easy cool down"
+    )
+    assert session.warmup_secs == 20 * 60
+    assert session.cooldown_secs == 15 * 60
+    assert len(session.sets) == 1
+    assert len(session.sets[0].steps) == 1  # no recovery step
+
+
+def test_continuous_pace_variant():
+    session = parse_workout_prompt(
+        "20mins easy warm up // 25mins@4:45(continuous pace) // 15mins easy cool down"
+    )
+    assert len(session.sets[0].steps) == 1
+
+
     s = "15min easy warm up // 5min@4:45( 2min ) // 15min easy cool down"
     session = parse_workout_prompt(s)
     assert len(session.sets) == 1
