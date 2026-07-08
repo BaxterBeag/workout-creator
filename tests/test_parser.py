@@ -172,9 +172,75 @@ def test_full_complex_session():
     assert session.sets[3].reps == 4
 
 
+
 # ---------------------------------------------------------------------------
-# Error cases — structure
+# Seconds-based intervals and descriptive text
 # ---------------------------------------------------------------------------
+def test_seconds_interval_no_pace():
+    """7x40sec hills HARD (jog down recovery) — sec unit, no pace, descriptive text ignored.
+    '(jog down recovery)' has no digits so no recovery step is created."""
+    session = parse_workout_prompt(
+        "15mins easy warm up // 7x40sec hills HARD (jog down recovery) // 15mins easy cool down"
+    )
+    assert len(session.sets) == 1
+    s = session.sets[0]
+    assert s.reps == 7
+    assert s.steps[0].duration_secs == 40
+    assert s.steps[0].target is None
+    assert len(s.steps) == 1  # no numeric recovery duration given
+
+
+def test_seconds_interval_with_pace():
+    """3x30sec@4:00(30sec) — sec unit with pace target."""
+    session = parse_workout_prompt(
+        "10mins easy warm up // 3x30sec@4:00(30sec) // 10mins easy cool down"
+    )
+    s = session.sets[0]
+    assert s.reps == 3
+    assert s.steps[0].duration_secs == 30
+    assert s.steps[0].target is not None
+    assert s.steps[1].duration_secs == 30
+
+
+def test_mixed_min_and_sec_blocks():
+    """3x5min@4:35(2min) followed by 7x40sec hills HARD (jog down recovery)."""
+    prompt = (
+        "15mins easy warm up"
+        " // "
+        "3x5mins@4:35(2mins), then 7x40sec hills HARD (jog down recovery)"
+        " // "
+        "15mins easy cool down"
+    )
+    session = parse_workout_prompt(prompt)
+    assert len(session.sets) == 2
+
+    tempo = session.sets[0]
+    assert tempo.reps == 3
+    assert tempo.steps[0].duration_secs == 5 * 60
+    assert tempo.steps[1].duration_secs == 2 * 60
+
+    hills = session.sets[1]
+    assert hills.reps == 7
+    assert hills.steps[0].duration_secs == 40
+    assert hills.steps[0].target is None
+
+
+def test_then_connector_stripped():
+    """'then' between blocks should not cause a parse error."""
+    session = parse_workout_prompt(
+        "10mins easy warm up // 2x5min@4:35(2min), then 3x1min@4:00(1min) // 10mins easy cool down"
+    )
+    assert len(session.sets) == 2
+
+
+def test_descriptive_text_in_block_ignored():
+    """Descriptive words inside a block are silently ignored."""
+    session = parse_workout_prompt(
+        "10mins easy warm up // 5x1min@4:25 FAST effort (1min easy jog) // 10mins easy cool down"
+    )
+    s = session.sets[0]
+    assert s.reps == 5
+    assert s.steps[0].duration_secs == 60
 def test_empty_input():
     with pytest.raises(ParseError, match="empty"):
         parse_workout_prompt("")
@@ -233,7 +299,7 @@ def test_reps_too_many():
 # ---------------------------------------------------------------------------
 def test_input_too_long():
     with pytest.raises(ParseError, match="too long"):
-        parse_workout_prompt("a" * 501)
+        parse_workout_prompt("a" * 601)
 
 
 # ---------------------------------------------------------------------------

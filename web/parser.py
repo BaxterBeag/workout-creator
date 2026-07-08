@@ -5,12 +5,16 @@ FORMAT:
     <warmup> // block1, block2, ... // <cooldown>
 
 BLOCK TYPES:
-    Xmins@PACE(Ymins)       — single interval + recovery
-    NxXmin@PACE(Ymin...)    — repeat group (N reps)
-    Xmins@PACE              — single interval, no recovery
+    Xmin@PACE(Ymin)          — single interval + recovery
+    NxXmin@PACE(Ymin...)     — repeat group (N reps)
+    Xmin@PACE                — single interval, no recovery
+    NxXsec                   — repeat group using seconds, no pace target
+    Descriptive text within a block (e.g. "hills HARD", "jog down recovery")
+    is silently ignored — only the numeric structural tokens are used.
 
 EXAMPLES:
     15mins easy warm up // 5mins@4:45(2mins), 4x1min@4:25(1min jog after each) // 15mins easy cool down
+    15mins easy warm up // 3x5mins@4:35(2mins), then 7x40sec hills HARD (jog down recovery) // 15mins easy cool down
 
 SECURITY NOTES:
     - Input length is capped at MAX_INPUT_LEN before any processing.
@@ -43,7 +47,7 @@ from interval_workout import IntervalSession, SetDef, StepDef, pace_target  # no
 # ---------------------------------------------------------------------------
 # Security limits
 # ---------------------------------------------------------------------------
-MAX_INPUT_LEN = 500        # characters — a real workout can't need more
+MAX_INPUT_LEN = 600        # characters — bumped slightly to allow descriptive text
 MAX_STEP_DURATION_MINS = 60
 MAX_REPS = 20
 MIN_PACE_TOTAL_SECS = 120  # 2:00/km — faster than any human
@@ -55,29 +59,33 @@ MAX_PACE_TOTAL_SECS = 1800 # 30:00/km — slower than walking, likely a typo
 _ALLOWLIST_RE = re.compile(r'^[\d \t@:.,x()/a-zA-Z\-]+$')
 
 # ---------------------------------------------------------------------------
-# Block-level patterns (all linear, no nested quantifiers)
+# Block-level patterns
+#
+# These patterns search for the numeric tokens within a block rather than
+# anchoring to the full string.  This lets descriptive text (e.g. "hills HARD",
+# "jog down recovery") appear anywhere in the block and be silently ignored.
+#
+# All patterns are non-overlapping linear regexes (no nested quantifiers).
 # ---------------------------------------------------------------------------
-# Repeat group:  4x1min@4:25(1min jog after each)
-_REPEAT_RE = re.compile(
-    r'^(\d{1,2})x(\d{1,3})\s*mins?@(\d{1,2}:\d{2})\((\d{1,3})\s*mins?',
+
+# Duration token: "40sec" or "5min" — captures (value, unit)
+_DURATION_TOKEN = re.compile(
+    r'(\d{1,3})\s*(sec|min)',
     re.IGNORECASE,
 )
 
-# Single interval with recovery:  5mins@4:45(2mins)
-_INTERVAL_RECOVERY_RE = re.compile(
-    r'^(\d{1,3})\s*mins?@(\d{1,2}:\d{2})\((\d{1,3})\s*mins?',
-    re.IGNORECASE,
-)
+# Repeat prefix:  "7x" (must appear before the duration token)
+_REPEAT_PREFIX = re.compile(r'^(\d{1,2})\s*x\s*', re.IGNORECASE)
 
-# Single interval, no recovery:  5mins@4:45
-_INTERVAL_RE = re.compile(
-    r'^(\d{1,3})\s*mins?@(\d{1,2}:\d{2})\s*$',
-    re.IGNORECASE,
-)
+# Pace token: "@4:35" somewhere in the block
+_PACE_TOKEN = re.compile(r'@(\d{1,2}:\d{2})')
 
-# Warmup / cooldown: flexible — "easy" optional, hyphen variants, minute variants
-_WARMUP_RE = re.compile(r'^(\d{1,3})\s*mins?\s+(?:easy\s+)?warm', re.IGNORECASE)
-_COOLDOWN_RE = re.compile(r'^(\d{1,3})\s*mins?\s+(?:easy\s+)?cool', re.IGNORECASE)
+# Recovery token: first duration inside parentheses — "(2min)" or "(40sec)"
+_RECOVERY_TOKEN = re.compile(r'\((\d{1,3})\s*(sec|min)', re.IGNORECASE)
+
+# Warmup / cooldown: flexible — "easy" optional, hyphen variants, minute/sec variants
+_WARMUP_RE = re.compile(r'^(\d{1,3})\s*(min|sec)\s+(?:easy\s+)?warm', re.IGNORECASE)
+_COOLDOWN_RE = re.compile(r'^(\d{1,3})\s*(min|sec)\s+(?:easy\s+)?cool', re.IGNORECASE)
 
 
 class ParseError(ValueError):
@@ -101,13 +109,20 @@ def _normalize(s: str) -> str:
     # 2. Normalise section separator: allow extra spaces, missing spaces
     s = re.sub(r'\s*//\s*', ' // ', s)
 
-    # 3. minute variants → "min"  (order matters: longest tokens first)
-    #    "minutes" → "min", "minute" → "min", "mins" → "min"
-    #    Can't use \b between digit and letter (both are \w), so use lookahead
-    #    to avoid matching "minimal" etc.
+    # 3. time unit variants → canonical single-char unit
+    #    Handle seconds first (longest tokens first to avoid partial match)
+    #    "seconds" / "second" / "secs" / "sec" → "sec"
+    s = re.sub(r'seconds(?!\w)', 'sec', s, flags=re.IGNORECASE)
+    s = re.sub(r'second(?!\w)', 'sec', s, flags=re.IGNORECASE)
+    s = re.sub(r'secs(?!\w)', 'sec', s, flags=re.IGNORECASE)
+    #    "minutes" / "minute" / "mins" / "min" → "min"
     s = re.sub(r'minutes(?!\w)', 'min', s, flags=re.IGNORECASE)
     s = re.sub(r'minute(?!\w)', 'min', s, flags=re.IGNORECASE)
     s = re.sub(r'mins(?!\w)', 'min', s, flags=re.IGNORECASE)
+
+    # 3b. Strip transition words ("then", "and then") used between blocks
+    s = re.sub(r',\s*(?:and\s+)?then\s+', ', ', s, flags=re.IGNORECASE)
+    s = re.sub(r'(?:and\s+)?then\s+', '', s, flags=re.IGNORECASE)
 
     # 4. "warm-up" / "warmup" → "warm up"
     s = re.sub(r'\bwarm[\s\-]*up\b', 'warm up', s, flags=re.IGNORECASE)
@@ -151,12 +166,17 @@ def _validate_pace(pace_str: str) -> str:
     return pace_str
 
 
-def _validate_duration(mins: int, label: str) -> int:
-    if mins <= 0:
+def _validate_duration(value: int, unit: str, label: str) -> int:
+    """Return duration in seconds. unit is 'min' or 'sec'."""
+    secs = value * 60 if unit.lower().startswith('m') else value
+    if secs <= 0:
         raise ParseError(f"{label} duration must be greater than 0.")
-    if mins > MAX_STEP_DURATION_MINS:
-        raise ParseError(f"{label} duration {mins}min exceeds the {MAX_STEP_DURATION_MINS}min limit.")
-    return mins
+    max_secs = MAX_STEP_DURATION_MINS * 60
+    if secs > max_secs:
+        raise ParseError(
+            f"{label} duration {value}{unit} exceeds the {MAX_STEP_DURATION_MINS}min limit."
+        )
+    return secs
 
 
 def _validate_reps(reps: int) -> int:
@@ -169,44 +189,48 @@ def _validate_reps(reps: int) -> int:
 # Block parsers
 # ---------------------------------------------------------------------------
 def _parse_block(raw: str) -> SetDef:
+    """
+    Parse one comma-separated block into a SetDef.
+
+    Strategy: extract the numeric tokens we care about (repeat count, duration,
+    pace, recovery) and ignore everything else.  This lets descriptive phrases
+    like "hills HARD" or "jog down recovery" appear freely in the block.
+    """
     block = raw.strip()
 
-    # Repeat group: 4x1min@4:25(1min jog after each)
-    m = _REPEAT_RE.match(block)
-    if m:
-        reps = _validate_reps(int(m.group(1)))
-        duration = _validate_duration(int(m.group(2)), "Interval")
-        pace = _validate_pace(m.group(3))
-        recovery = _validate_duration(int(m.group(4)), "Recovery")
+    # --- repeat count (optional) ------------------------------------------
+    reps = 1
+    rest = block
+    rp = _REPEAT_PREFIX.match(rest)
+    if rp:
+        reps = _validate_reps(int(rp.group(1)))
+        rest = rest[rp.end():]
+
+    # --- interval duration ------------------------------------------------
+    dm = _DURATION_TOKEN.search(rest)
+    if not dm:
+        raise ParseError(
+            f"Could not find a duration in block: '{block}'. "
+            "Expected e.g. '5min', '40sec'."
+        )
+    interval_secs = _validate_duration(int(dm.group(1)), dm.group(2), "Interval")
+
+    # --- pace (optional) --------------------------------------------------
+    pm = _PACE_TOKEN.search(rest)
+    target = pace_target(_validate_pace(pm.group(1))) if pm else None
+
+    # --- recovery (optional, inside parentheses) --------------------------
+    rm = _RECOVERY_TOKEN.search(rest)
+    if rm:
+        recovery_secs = _validate_duration(int(rm.group(1)), rm.group(2), "Recovery")
         return SetDef(reps=reps, steps=[
-            StepDef(duration * 60, "interval", pace_target(pace)),
-            StepDef(recovery * 60, "recovery", None),
+            StepDef(interval_secs, "interval", target),
+            StepDef(recovery_secs, "recovery", None),
         ])
 
-    # Single interval with recovery: 5mins@4:45(2mins)
-    m = _INTERVAL_RECOVERY_RE.match(block)
-    if m:
-        duration = _validate_duration(int(m.group(1)), "Interval")
-        pace = _validate_pace(m.group(2))
-        recovery = _validate_duration(int(m.group(3)), "Recovery")
-        return SetDef(reps=1, steps=[
-            StepDef(duration * 60, "interval", pace_target(pace)),
-            StepDef(recovery * 60, "recovery", None),
-        ])
-
-    # Single interval, no recovery: 5mins@4:45
-    m = _INTERVAL_RE.match(block)
-    if m:
-        duration = _validate_duration(int(m.group(1)), "Interval")
-        pace = _validate_pace(m.group(2))
-        return SetDef(reps=1, steps=[
-            StepDef(duration * 60, "interval", pace_target(pace)),
-        ])
-
-    raise ParseError(
-        f"Could not parse block: '{block}'. "
-        "Expected formats: '5mins@4:45(2mins)', '4x1min@4:25(1min jog after each)', or '5mins@4:45'."
-    )
+    return SetDef(reps=reps, steps=[
+        StepDef(interval_secs, "interval", target),
+    ])
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +286,7 @@ def parse_workout_prompt(raw: str, workout_name: str = "My Workout") -> Interval
         raise ParseError(
             f"Could not parse warmup: '{warmup_raw}'. Expected e.g. '15min easy warm up'."
         )
-    warmup_mins = _validate_duration(int(wm.group(1)), "Warmup")
+    warmup_secs = _validate_duration(int(wm.group(1)), wm.group(2), "Warmup")
 
     # 6. Parse cooldown
     cm = _COOLDOWN_RE.match(cooldown_raw)
@@ -270,7 +294,7 @@ def parse_workout_prompt(raw: str, workout_name: str = "My Workout") -> Interval
         raise ParseError(
             f"Could not parse cooldown: '{cooldown_raw}'. Expected e.g. '15min easy cool down'."
         )
-    cooldown_mins = _validate_duration(int(cm.group(1)), "Cooldown")
+    cooldown_secs = _validate_duration(int(cm.group(1)), cm.group(2), "Cooldown")
 
     # 7. Parse main blocks
     raw_blocks = [b.strip() for b in main_raw.split(',') if b.strip()]
@@ -281,7 +305,7 @@ def parse_workout_prompt(raw: str, workout_name: str = "My Workout") -> Interval
 
     return IntervalSession(
         name=workout_name,
-        warmup_secs=warmup_mins * 60,
-        cooldown_secs=cooldown_mins * 60,
+        warmup_secs=warmup_secs,
+        cooldown_secs=cooldown_secs,
         sets=sets,
     )
